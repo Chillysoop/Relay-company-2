@@ -1,0 +1,25 @@
+// Plays whole runs without a screen. Used by the balance tool and the tests.
+import { ITEMS, RARITY, SLOTS } from '../data/items';
+import { HEROES, HERO_IDS } from '../data/heroes';
+import { CLASS_ABILITIES } from '../data/abilities';
+import { Rng } from '../sim/rng';
+import { EVENTS } from './events';
+import * as R from './run';
+import { countSynergies, makeBattle } from './setup';
+export type Skill = 'bare' | 'middle' | 'solid';
+const ORD = ['common', 'uncommon', 'rare', 'epic', 'legendary'];
+export interface FightLog { act: number; col: number; kind: string; t: number; win: boolean; down: number; level: number; planet: string }
+export function playRun(seed: number, skill: Skill, asc = 0, maxT = 200): { win: boolean; act: number; fights: FightLog[]; run: R.Run } {
+  const g = new Rng(seed * 7 + 3), st = g.sample(HERO_IDS.filter(h => HEROES[h].cls !== 'sustainer'), 2); const starters = st.map(id => ({ id, ab: g.sample(CLASS_ABILITIES[HEROES[id].cls], 2) }));
+  let r = R.newRun(seed, asc, starters, HERO_IDS, {}); const fights: FightLog[] = [];
+  const score = (id: string) => { const d = ITEMS[id]; let v = ORD.indexOf(d.rar) * 10 + (d.fx ? 4 : 0); const own = [...r.bag, ...r.heroes.flatMap(h => Object.values(h.gear))].some(i => i!.id === id); if (own) v += 14; if (d.tag && skill === 'solid') { const c = countSynergies(R.crew(r)).find(q => q.key === d.tag); if (c) v += 5 + c.n * 2; } return v; };
+  const wear = () => { if (skill === 'bare') return; for (let k = 0; k < 40; k++) { const c = R.anyCombine(r); if (!c || skill === 'middle' && k > 0) break; R.combine(r, c.uid); } for (const it of [...r.bag]) { if (!R.autoEquip(r, it)) { const s = ITEMS[it.id].slot; const h = r.deployed.map(i => R.hero(r, i)).sort((a, b) => score(a.gear[s]?.id ?? '') - score(b.gear[s]?.id ?? '') || 0)[0]; if (h && h.gear[s] && ORD.indexOf(ITEMS[it.id].rar) * 1.6 + it.rank * 2 > ORD.indexOf(ITEMS[h.gear[s]!.id].rar) * 1.6 + h.gear[s]!.rank * 2) R.equip(r, h.id, it.uid); } } };
+  const steps = () => { let n = 0; while (r.queue.length && n++ < 200) { const s = r.queue.shift()!; if (s.t === 'items') { if (skill !== 'bare') { const i = s.choices.map((c, k) => [score(c) + s.ranks[k] * 6, k]).sort((a, b) => b[0] - a[0])[0][1]; R.give(r, s.choices[i], s.ranks[i]); wear(); } else r.marks += 15; } else if (s.t === 'relic') { if (skill !== 'bare' && s.choices.length) r.relics.push(s.choices[skill === 'solid' ? 0 : g.int(0, s.choices.length - 1)]); } else if (s.t === 'upgrade') { const h = R.hero(r, s.hero); const pick = skill === 'solid' ? s.choices.find(c => c.t === 'learn') ?? s.choices.find(c => c.mod === 'potent' || c.mod === 'echo') ?? s.choices.sort((a, b) => b.rar - a.rar)[0] : g.pick(s.choices); if (skill === 'bare' && g.chance(0.3)) { h.pending--; } else R.applyUpgrade(h, pick); R.queueUpgrades(r); } else if (s.t === 'recruit') { if (s.choices.length && r.heroes.length < 8) { const c = skill === 'solid' ? s.choices.map(q => ({ q, v: countSynergies([...r.heroes, R.newHero(new Rng(1), q.id, 1, q.ab)]).reduce((a, x) => a + x.tier * 3 + (x.n > 1 ? 1 : 0), 0) + (HEROES[q.id].cls === 'sustainer' || HEROES[q.id].cls === 'anchor' ? 1 : 0) })).sort((a, b) => b.v - a.v)[0].q : g.pick(s.choices); R.recruit(r, c); } } else if (s.t === 'bazaar') { if (skill !== 'bare') for (const i of [...s.items].sort((a, b) => score(b.id) - score(a.id))) if (r.marks >= i.cost && (skill === 'solid' || g.chance(0.5)) && ORD.indexOf(ITEMS[i.id].rar) > 0) { r.marks -= i.cost; R.give(r, i.id); wear(); } } else if (s.t === 'medbay') { for (const h of r.heroes) { if (h.down) { h.down = false; h.hp = 0.6; if (r.deployed.length < 4 && !r.deployed.includes(h.id)) r.deployed.push(h.id); } else h.hp = 1; } } else if (s.t === 'event') { const e = EVENTS[s.id], c = e.choices.filter(q => !q.ok || q.ok(r)); g.pick(c).go(r); } } };
+  steps();
+  for (let guard = 0; guard < 80; guard++) {
+    if (r.phase === 'won') return { win: true, act: 4, fights, run: r }; if (r.phase === 'sector') { R.choosePlanet(r, r.offers[0]); continue; }
+    if (r.phase === 'map') { const n = R.reachable(r); const hurt = R.crew(r).some(h => h.hp < 0.5) || r.heroes.some(h => h.down); const w: Record<string, number> = { fight: 3, elite: skill === 'solid' ? 5 : 1, event: 3, bazaar: skill === 'solid' ? 5 : 2, medbay: hurt ? 8 : 1, cache: 4, recruit: 4, boss: 9 }; R.enter(r, n.sort((a, b) => w[b.kind] - w[a.kind])[0].id); steps(); continue; }
+    if (r.phase === 'prep') { const n = R.node(r)!; const b = makeBattle(n.enc!, R.crew(r), { asc, relics: r.relics, marks: r.marks, items: R.distinct(r), behavior: 'aggressive', priority: 'nearest', best: r.best }); b.begin(); while (!b.over && b.t < maxT) { b.step(); b.ev.length = 0; } fights.push({ act: r.act, col: n.col, kind: n.kind, t: b.t, win: b.win, down: b.units.filter(u => u.team === 0 && !u.alive).length, level: n.enc!.level, planet: r.planet! }); if (!b.win) return { win: false, act: r.act, fights, run: r }; R.resolveBattle(r, b); steps(); continue; }
+  } return { win: false, act: r.act, fights, run: r };
+}
+export { SLOTS, RARITY };
