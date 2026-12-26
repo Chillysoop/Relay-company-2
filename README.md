@@ -11,11 +11,13 @@ npm install
 npm run dev        # development server
 npm run build      # production build in dist/
 npm start          # serve the production build
-npm run desktop    # build, then open in a desktop window (downloads Electron the first time)
+npm run desktop    # build if needed, then open in its own window
 npx vite build --mode single   # one self-contained HTML file in dist-single/
 ```
 
-Needs Node 20 or newer and a browser with WebGL 2.
+**Windows shortcut:** put a copy of `desktop/Relay Company 2.cmd` on your desktop. Each launch pulls `main`, rebuilds only if something changed, and opens the game in its own Chrome or Edge window. If the update fails, it starts the last working version. The game installs to `Games\Relay Company 2` in your user folder, and saves live in `%LOCALAPPDATA%\RelayCompany2`, so updates never touch them. Settings shows the version you are playing.
+
+Needs Git, Node 20 or newer and a browser with WebGL 2.
 
 **Controls:** drag heroes before a fight to place them. Click or tap anyone to inspect them. `Space` deploys and pauses, `S` changes speed, `Esc` backs out, the mouse wheel zooms. Target, Behavior and Formation can be changed at any time, including mid-fight.
 

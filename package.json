@@ -4,7 +4,6 @@
   "version": "2.0.0",
   "type": "module",
   "description": "Relay Company 2 - neon-industrial 3D roguelike autobattler",
-  "main": "desktop/main.cjs",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
@@ -12,7 +11,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "balance": "vite-node tools/balance.ts",
-    "desktop": "vite build && npx --yes electron@33 desktop/main.cjs"
+    "desktop": "node desktop/launch.mjs"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.21.0",
