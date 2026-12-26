@@ -15,7 +15,7 @@ R('guild_iron_choir_relic', 'Choir Rhythm Bell', 'Every 5th cast by the crew rep
 R('guild_ash_union_relic', 'Ash Pressure Flask', 'Overdrive charges 35% faster.', (_b, c) => { for (const u of c) u.s.od += 0.35; });
 R('guild_hollow_saints_relic', 'Saint Field Communion', 'Repairs and barrier are 25% stronger.', (_b, c) => { for (const u of c) { u.s.heal += 0.25; u.s.shield += 0.25; } });
 R('guild_scraphounds_relic', 'Hound Reclaimer', 'Every kill has a 30% chance to earn a Mark and repairs the killer for 5%.', b => b.on('kill', h => { if (h.dst.team === 1) { if (b.rng.chance(0.3)) b.marks++; b.heal(h.src, h.src, h.src.s.hp * 0.05, PROC, true); } }));
-R('guild_red_line_relic', 'Redline Pedometer', 'Dashes come back 35% sooner and leave a shock behind.', (b) => b.on('dash', u => { if (u.team === 0) { u.dashCd *= 0.65; for (const o of b.near(b.foes(u), u.x, u.y, 90)) b.hit(u, o, 10, 'shock', PROC); } }));
+R('guild_red_line_relic', 'Redline Pedometer', 'Dashes come back 35% sooner and leave a shock behind.', (b) => b.on('dash', u => { if (u.team === 0) { u.mem.dashFast = 1.54; for (const o of b.near(b.foes(u), u.x, u.y, 90)) b.hit(u, o, 10, 'shock', PROC); } }));
 R('guild_pale_survey_relic', 'Pale Survey Seal', 'Criticals deal 40% more damage.', (_b, c) => { for (const u of c) u.s.critMul += 0.4; });
 R('medic_ambulance_token', 'Ambulance Token', 'After every victory, the crew recovers 20% more HP.', undefined, 'rest');
 R('medic_supply_crate', 'Second-Opinion Kit', 'Downed heroes return after one fight instead of waiting for the world boss.', undefined, 'revive');

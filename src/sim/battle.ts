@@ -1,7 +1,10 @@
+import { DASH } from '../data/heroes';
 import { Rng } from './rng';
 import type { AbilityInst, Behavior, Cast, Elem, Ev, HitInfo, Priority, Prop, Shot, Stats, StatusId, Tele, Unit, Zone } from './types';
 
 export const DT = 1 / 60, W = 640, H = 370;
+/** Walking scale and basic-attack cadence. */
+export const PACE = 1.9, CADENCE = 1.3;
 const KDRAG = 5.2, GRAV = 900;
 export const NORMAL: Cast = { p: 1, area: 1, knock: 1, kind: 'normal' };
 export const PROC: Cast = { p: 1, area: 1, knock: 1, kind: 'proc' };
@@ -172,14 +175,25 @@ export class Battle {
   tele(u: Unit, o: Partial<Tele> & { t: number; fire: () => void }) { const q: Tele = { id: this.nid++, shape: 'circle', x: u.x, y: u.y, r: 80, r2: 0, w: 40, ang: 0, half: 0.6, src: u, team: u.team, cancel: !u.boss, follow: false, color: 0xff3b30, T: o.t, ...o } as Tele; this.teles.push(q); return q; }
   teleHits(q: Tele) { const f = this.units.filter(o => o.alive && o.team !== q.team && o.z < 45 && !(o.dashT > 0)); return f.filter(o => this.inside(q, o)); }
   inside(q: Tele, o: { x: number; y: number; r?: number }, pad = 0) { const r = (o.r ?? 0) * 0.35 + pad; if (q.shape === 'circle') return dist(q, o) < q.r + r; if (q.shape === 'ring') { const d = dist(q, o); return d < q.r + r && d > q.r2 - r; } const dx = o.x - q.x, dy = o.y - q.y; if (q.shape === 'line') { const a = dx * Math.cos(q.ang) + dy * Math.sin(q.ang), p = Math.abs(-dx * Math.sin(q.ang) + dy * Math.cos(q.ang)); return a > -r && a < q.r + r && p < q.w / 2 + r; } return Math.hypot(dx, dy) < q.r + r && Math.abs(angDiff(q.ang, Math.atan2(dy, dx))) < q.half + pad * 0.01; }
-  dashTo(u: Unit, x: number, y: number, speed = 950, end?: () => void, touch?: (t: Unit) => void) { const p = this.clampPos({ x, y }, u.r); const d = Math.hypot(p.x - u.x, p.y - u.y); if (d < 6) { end?.(); return; } u.dashT = d / speed; u.dvx = (p.x - u.x) / d * speed; u.dvy = (p.y - u.y) / d * speed; u.dashEnd = end; u.dashTouch = touch; u.touched = new Set(); this.ev.push({ k: 'dash', id: u.id }); for (const f of this.hooks.dash) f(u); }
-  leapTo(u: Unit, x: number, y: number, h: number, T: number, land: () => void) { const p = this.clampPos({ x, y }, u.r); u.leap = { x0: u.x, y0: u.y, x1: p.x, y1: p.y, t: 0, T, h, land }; this.ev.push({ k: 'dash', id: u.id }); if (u.team === 0) for (const f of this.hooks.dash) f(u); }
+  dashTo(u: Unit, x: number, y: number, speed = 950, end?: () => void, touch?: (t: Unit) => void) { const p = this.clampPos({ x, y }, u.r); const d = Math.hypot(p.x - u.x, p.y - u.y); if (d < 6) { end?.(); return; } u.dashT = d / speed; u.dvx = (p.x - u.x) / d * speed; u.dvy = (p.y - u.y) / d * speed; u.dashEnd = end; u.dashTouch = touch; u.touched = new Set(); u.dm = this.dmode || (u.cls ? DASH[u.cls].mode : 'lunge'); this.ev.push({ k: 'dash', id: u.id, mode: u.dm }); for (const f of this.hooks.dash) f(u); }
+  leapTo(u: Unit, x: number, y: number, h: number, T: number, land: () => void) { const p = this.clampPos({ x, y }, u.r); u.leap = { x0: u.x, y0: u.y, x1: p.x, y1: p.y, t: 0, T, h, land }; u.dm = this.dmode || (u.team ? 'pounce' : 'leap'); this.ev.push({ k: 'dash', id: u.id, mode: u.dm }); if (u.team === 0) for (const f of this.hooks.dash) f(u); }
   blink(u: Unit, x: number, y: number) { const p = this.clampPos({ x, y }, u.r); this.ev.push({ k: 'blink', id: u.id, x0: u.x, y0: u.y, x1: p.x, y1: p.y }); u.x = p.x; u.y = p.y; u.vx = u.vy = 0; for (const f of this.hooks.dash) f(u); }
+  private dmode = '';
+  refund(u: Unit) { if (u.cls) u.dash = Math.min(DASH[u.cls].n, u.dash + 1); u.dashCd = 0; }
+  /** Spend a class dash toward a point. False when it is not ready. */
+  dashMove(u: Unit, x: number, y: number) {
+    if (!u.cls || u.dash < 1 || u.dashCd > 0 || u.act || u.st.root) return false; const D = DASH[u.cls]; const dx = x - u.x, dy = y - u.y, d = Math.hypot(dx, dy); if (d < 24) return false;
+    const L = Math.min(d, D.d), px = u.x + dx / d * L, py = u.y + dy / d * L; u.dash--; u.dashCd = D.gap + D.T; this.dmode = D.mode;
+    if (D.mode === 'leap') this.leapTo(u, px, py, 70 + L * 0.2, 0.26 + L / 1500, () => { this.ev.push({ k: 'slam', x: u.x, y: u.y, pow: 0.55 }); u.mem.charged = 1; for (const o of this.near(this.foes(u), u.x, u.y, 88)) { this.knock(u, o, angTo(u, o), 75 * (1 + u.s.knock), 8, 0.2); if (!o.elite) this.add(o, 'slow', 0.6, 0.4, u); } });
+    else if (D.mode === 'blink') this.blink(u, px, py);
+    else this.dashTo(u, px, py, L / D.T, undefined, D.mode === 'skid' ? o => { this.knock(u, o, angTo(u, o), 70 * (1 + u.s.knock), 6); } : undefined);
+    this.dmode = ''; return true;
+  }
   /** Quietest spot near a unit: far from enemies, still in reach of its target. */
   safeSpot(u: Unit, d: number) { let best = { x: u.x, y: u.y }, bs = -1e9; const f = this.foes(u); for (let i = 0; i < 12; i++) { const a = i / 12 * 6.283, p = this.clampPos({ x: u.x + Math.cos(a) * d, y: u.y + Math.sin(a) * d }, 40); let s = Math.min(300, ...f.map(o => dist(o, p))); if (u.target) s -= Math.max(0, dist(u.target, p) - u.range * 0.95) * 2; for (const t of this.teles) if (t.team !== u.team && this.inside(t, p, 20)) s -= 400; if (s > bs) { bs = s; best = p; } } return best; }
 
   // ---------- main step
-  begin() { if (this.started) return; this.started = true; for (const f of this.hooks.start) f(); }
+  begin() { if (this.started) return; this.started = true; for (const u of this.units) if (u.role !== 'melee') u.atkCd = 0.55 * u.s.as * CADENCE + this.rng.next() * 0.08; for (const f of this.hooks.start) f(); }
   step() {
     if (this.over && this.slowmo <= 0 && this.t > 1e6) return;
     this.t += DT; this.tick++;
@@ -225,17 +239,19 @@ export class Battle {
   think(u: Unit) {
     for (const k in u.st) { const q = u.st[k as StatusId]!; q.t -= DT; if (q.t <= 0) { delete u.st[k as StatusId]; if (k === 'freeze' && u.team === 1) { const src = this.units.find(o => o.id === q.src) ?? u; this.ev.push({ k: 'react', x: u.x, y: u.y, name: 'SHATTER', el: 'cryo', r: 40 }); if (src !== u) this.hit(src, u, q.v * 0.6 + 8, 'cryo', PROC, { noReact: true }); if (!u.alive) return; } } }
     if (u.shieldT > 0) { u.shieldT -= DT; if (u.shieldT <= 0) u.shield = Math.min(u.shield, 0); }
-    u.react = Math.max(0, u.react - DT * 4); u.gcd -= DT; u.dashCd -= DT; u.recover -= DT; if (u.mem.dodgeT) { u.mem.dodgeT -= DT; if (u.mem.dodgeT <= 0) u.mem.dodge = 0; }
-    const hs = 1 + this.val(u, 'haste') - (u.team === 1 ? this.val(u, 'chill') * 0.5 : 0); u.atkCd -= DT * u.s.as * Math.max(0.3, hs);
+    u.react = Math.max(0, u.react - DT * 4); u.gcd -= DT; u.dashCd -= DT; u.recover -= DT; if (u.cls) { const D = DASH[u.cls]; if (u.dash < D.n) { u.mem.dashR = (u.mem.dashR ?? 0) + DT * (u.mem.dashFast ?? 1) * (1 + this.val(u, 'haste') * 0.4); if (u.mem.dashR >= D.cd) { u.dash++; u.mem.dashR = 0; } } } if (u.mem.dodgeT) { u.mem.dodgeT -= DT; if (u.mem.dodgeT <= 0) u.mem.dodge = 0; }
+    const hs = 1 + this.val(u, 'haste') - (u.team === 1 ? this.val(u, 'chill') * 0.5 : 0); u.atkCd -= DT * u.s.as * CADENCE * Math.max(0.3, hs);
     if (!u.st.silence) for (const a of u.abilities) a.cd -= DT * u.s.haste * (1 + this.val(u, 'haste') * 0.5);
     if (!this.can(u) || u.dashT > 0) { u.vx *= 0.9; u.vy *= 0.9; return; }
     if (this.over) { u.vx *= 0.85; u.vy *= 0.85; return; }
     u.retarget -= DT; if (!u.target || !u.target.alive || u.retarget <= 0 || (u.target.st.fade && u.team === 1)) { u.target = this.pickTarget(u); u.retarget = 0.45 + this.rng.next() * 0.2; }
-    if (u.act) { u.windT -= DT * (u.act === 'attack' ? Math.max(0.5, hs) : 1); if (u.actT && u.actT.alive && u.act !== 'special') u.face = this.turn(u.face, angTo(u, u.actT), 0.25); if (u.windT <= 0) { const fn = u.actFn; u.act = ''; u.actFn = undefined; fn?.(); } const m = u.act === 'attack' && u.role !== 'melee' ? 0.75 : 0.25; this.steer(u, m); return; }
+    if (u.act) { u.windT -= DT * (u.act === 'attack' ? Math.max(0.5, hs) : 1); if (u.actT && u.actT.alive && u.act !== 'special') u.face = this.turn(u.face, angTo(u, u.actT), 0.25); if (u.windT <= 0) { const fn = u.actFn; u.act = ''; u.actFn = undefined; fn?.(); } this.steer(u, this.actPace(u)); return; }
     if (u.team === 1 && this.enemyThink) { this.enemyThink(this, u); return; }
     if (this.tryAbility(u)) return;
     if (u.target) this.tryAttack(u); this.steer(u, 1);
   }
+  /** Attacks and most casts happen on the move. Only heavy wind-ups plant the feet. */
+  actPace(u: Unit) { const heavy = u.mass > 1.9; if (u.act === 'attack') return u.role === 'melee' ? (heavy ? 0.55 : 0.8) : u.cls === 'harrier' ? 0.95 : 0.75; if (u.act === 'cast') return u.pose === 'slam' ? 0.12 : u.cls === 'harrier' ? 0.7 : 0.5; return u.boss || u.pose === 'slam' || u.pose === 'dash' ? 0.08 : 0.35; }
   turn(a: number, b: number, k: number) { return a + angDiff(a, b) * k; }
   tryAbility(u: Unit) {
     if (u.gcd > 0 || u.st.silence) return false;
@@ -251,44 +267,66 @@ export class Battle {
   release(u: Unit, a: AbilityInst, t: Unit, extra = 1) {
     const m = (x: string) => a.mods.filter(q => q === x).length, el = a.mods.find(q => q.startsWith('infuse:'));
     const c: Cast = { p: extra * (1 + 0.35 * m('potent')) * (m('opener') && a.uses === 1 ? 1.6 : 1) * (1 + (u.mem.castPow ?? 0)), area: 1 + 0.3 * m('wide'), knock: 1 + 0.5 * m('heavy'), ab: a, kind: 'ability', siphon: 0.12 * m('siphon'), el: el ? el.slice(7) as Elem : undefined }; u.mem.castPow = 0;
-    if (m('charged')) u.od = Math.min(100, u.od + 10 * m('charged')); if (m('surge')) { this.add(u, 'haste', 3, 0.3); u.dashCd = 0; } if (m('ward')) this.giveShield(u, u, 14 * m('ward'), 4);
+    if (m('charged')) u.od = Math.min(100, u.od + 10 * m('charged')); if (m('surge')) { this.add(u, 'haste', 3, 0.3); this.refund(u); } if (m('ward')) this.giveShield(u, u, 14 * m('ward'), 4);
     if (!a.def.ult) u.od = Math.min(100, u.od + 6 * u.s.od);
     a.def.fx(this, u, t, c); for (const f of this.hooks.cast) f(u, a, t);
     if (m('echo') && extra === 1) this.after(0.55, () => { const q = t.alive ? t : t.team === u.team ? u : this.nearest(this.foes(u), u); if (u.alive && q) a.def.fx(this, u, q, { ...c, p: c.p * 0.4 * m('echo'), echo: true }); });
   }
   inReach(u: Unit, t: Unit) { return dist(u, t) <= u.range * (1 + u.s.range) + t.r + (u.role === 'melee' ? u.r * 0.6 : 0); }
   tryAttack(u: Unit) {
-    const t = u.target; if (!t || !t.alive || u.atkCd > 0 || !this.inReach(u, t)) return; const melee = u.role === 'melee'; u.atkCd = 1; u.act = 'attack'; u.actT = t; u.wind = u.windT = (melee ? 0.2 : 0.12) / Math.max(0.7, u.s.as); u.pose = 'attack';
+    const t = u.target; if (!t || !t.alive || u.atkCd > 0 || !this.inReach(u, t)) return; const melee = u.role === 'melee'; u.atkCd = 1; u.act = 'attack'; u.actT = t; u.wind = u.windT = (melee ? 0.17 : 0.1) / Math.max(0.7, u.s.as); u.pose = 'attack';
     u.actFn = () => { if (!t.alive) return; this.normal(u, t); };
   }
   /** One basic attack, also used by items and synergies that grant extra ones. */
   normal(u: Unit, t: Unit, pow = 1, c: Cast = NORMAL) {
-    const amt = u.coef * 20 * pow; if (u.role === 'melee') { this.ev.push({ k: 'swing', id: u.id, heavy: u.mass > 1.5 }); if (dist(u, t) < u.range + t.r + 60) { this.hit(u, t, amt, u.el, c, { heavy: 0.3 }); const k = angTo(u, t); if (!t.boss) { t.kx += Math.cos(k) * 40 / t.mass; t.ky += Math.sin(k) * 40 / t.mass; } } }
+    let amt = u.coef * 20 * pow / 1.2;
+    if (u.role === 'melee' || u.boss) {
+      // Three-hit chain: two quick, one that lands.
+      const n = u.mem.combo = ((u.mem.combo ?? -1) + 1) % 3, k = angTo(u, t), big = n === 2, charge = !u.mem.charged && this.t < 7; u.mem.charged = 1;
+      this.ev.push({ k: 'swing', id: u.id, heavy: big || u.mass > 1.9, n }); amt *= big ? 1.3 : 0.85; if (!u.boss) { u.vx += Math.cos(k) * 150; u.vy += Math.sin(k) * 150; }
+      if (dist(u, t) < u.range + t.r + 70) { this.hit(u, t, amt, u.el, c, { heavy: charge ? 1 : big ? 0.7 : 0.3, kb: charge && !u.boss ? (u.team ? 60 : 120) : undefined, ang: k }); if (charge && !u.boss) this.ev.push({ k: 'slam', x: (u.x + t.x) / 2, y: (u.y + t.y) / 2, pow: 0.45 }); const f = big ? 120 : 45; if (!t.boss && !t.immuneKb) { t.kx += Math.cos(k) * f / t.mass; t.ky += Math.sin(k) * f / t.mass; } }
+    }
     else this.shot(u, t, u.cls ?? u.arch ?? 'bolt', u.el, u.cls === 'hunter' ? 1500 : 900, q => this.hit(u, q, amt, u.el, c));
   }
   danger(u: Unit) { let worst: Tele | null = null; for (const q of this.teles) if (q.team !== u.team && !q.done && q.T - q.t > 0.3 && this.inside(q, u, 14) && (!worst || q.t < worst.t)) { if (u.noDodge.has(q.id)) continue; if (!u.mem['d' + q.id]) { u.mem['d' + q.id] = 1; if (this.rng.next() > (u.cls === 'anchor' ? 0.35 : u.cls === 'harrier' ? 0.92 : 0.74)) { u.noDodge.add(q.id); continue; } } worst = q; } return worst; }
   escape(q: Tele, u: Unit) { if (q.shape === 'line') { const s = -(u.x - q.x) * Math.sin(q.ang) + (u.y - q.y) * Math.cos(q.ang) >= 0 ? 1 : -1; return q.ang + s * Math.PI / 2; } if (q.shape === 'cone') { const d = angDiff(q.ang, angTo(q, u)); return angTo(q, u) + (d >= 0 ? 1 : -1) * Math.PI / 2; } if (q.shape === 'ring') { const d = dist(q, u); return d - q.r2 < q.r - d ? angTo(u, q) : angTo(q, u); } return dist(q, u) < 4 ? u.id : angTo(q, u); }
   steer(u: Unit, mul: number) {
-    const s = u.st; let wx = 0, wy = 0, sp = u.s.ms * mul * (1 + this.val(u, 'haste') * 0.6) * (1 - Math.min(0.8, this.val(u, 'slow'))); if (s.root) sp = 0; const t = u.target, hero = u.team === 0;
-    const dg = hero ? this.danger(u) : null;
-    if (dg && !s.root) { const a = this.escape(dg, u); wx = Math.cos(a); wy = Math.sin(a); sp = Math.max(sp, u.s.ms * 1.1 * (1 - Math.min(0.8, this.val(u, 'slow')))); if (dg.t < 0.75 && u.dashCd <= 0 && !u.act) { const d = 150; u.dashCd = u.cls === 'harrier' ? 3.2 : u.cls === 'anchor' ? 9 : 6; this.dashTo(u, u.x + wx * d, u.y + wy * d, 820); return; } }
-    else if (u.goal && u.goal.t > this.t) { const d = Math.hypot(u.goal.x - u.x, u.goal.y - u.y); if (d < 18) u.goal = undefined; else { wx = (u.goal.x - u.x) / d; wy = (u.goal.y - u.y) / d; } }
+    const s = u.st, slow = 1 - Math.min(0.8, this.val(u, 'slow')), hero = u.team === 0, base = u.s.ms * (u.boss ? 1.35 : PACE); let wx = 0, wy = 0, sp = base * mul * (1 + this.val(u, 'haste') * 0.6) * slow; if (s.root) sp = 0; const t = u.target;
+    const dg = hero ? this.danger(u) : null; const D = u.cls ? DASH[u.cls] : null, ready = !!D && u.dash >= 1 && u.dashCd <= 0 && !u.act && !s.root;
+    if (dg && !s.root) { const a = this.escape(dg, u); wx = Math.cos(a); wy = Math.sin(a); sp = Math.max(sp, base * 0.9 * slow); if (dg.t < 0.7 && ready && this.dashMove(u, u.x + wx * Math.min(D!.d, 210), u.y + wy * Math.min(D!.d, 210))) return; }
+    else if (u.goal && u.goal.t > this.t) { const d = Math.hypot(u.goal.x - u.x, u.goal.y - u.y); if (d < 22) u.goal = undefined; else { wx = (u.goal.x - u.x) / d; wy = (u.goal.y - u.y) / d; if (d > 150 && ready && this.dashMove(u, u.goal.x, u.goal.y)) return; } }
     else if (t) {
-      const d = dist(u, t), a = angTo(u, t), rng = u.range * (1 + u.s.range) + t.r; const beh = hero ? this.behavior : 'aggressive';
-      if (u.role === 'melee') { const stop = u.r + t.r + 8; if (d > stop) { wx = Math.cos(a); wy = Math.sin(a); if (hero && d > 230 && u.dashCd <= 0 && beh !== 'cautious' && !u.act) { u.dashCd = u.cls === 'breaker' ? 5 : 8; this.dashTo(u, u.x + Math.cos(a) * Math.min(190, d - stop), u.y + Math.sin(a) * Math.min(190, d - stop), 900); return; } } else { const k = u.strafe * 0.35; wx = -Math.sin(a) * k; wy = Math.cos(a) * k; } if (hero && beh === 'cautious') sp *= 0.8; }
-      else {
-        u.strafeT -= DT; if (u.strafeT <= 0) { u.strafeT = 1 + this.rng.next() * 1.6; u.strafe = this.rng.chance(0.5) ? 1 : -1; }
-        const want = rng * (beh === 'cautious' ? 0.95 : 0.8), near = this.nearest(this.foes(u), u), nd = near ? dist(near, u) : 999, kite = hero ? (beh === 'cautious' ? 170 : 115) : u.ai.kite ?? 90;
-        if (nd < kite && near) { const k = angTo(near, u); wx = Math.cos(k) - Math.sin(k) * u.strafe * 0.5; wy = Math.sin(k) + Math.cos(k) * u.strafe * 0.5; if (hero && nd < 78 && u.dashCd <= 0 && !u.act) { u.dashCd = u.cls === 'harrier' ? 3.2 : 6.5; const p = this.safeSpot(u, 150); this.dashTo(u, p.x, p.y, 820); return; } }
-        else if (d > want) { wx = Math.cos(a) - Math.sin(a) * u.strafe * 0.15; wy = Math.sin(a) + Math.cos(a) * u.strafe * 0.15; } else { const k = u.strafe * (u.cls === 'harrier' ? 0.95 : 0.55); wx = -Math.sin(a) * k; wy = Math.cos(a) * k; if (d < want * 0.7) { wx -= Math.cos(a) * 0.6; wy -= Math.sin(a) * 0.6; } }
+      const d = dist(u, t), a = angTo(u, t), rng = u.range * (1 + u.s.range) + t.r; const beh = hero ? this.behavior : 'aggressive'; u.strafeT -= DT; if (u.strafeT <= 0) { u.strafeT = 0.9 + this.rng.next() * 1.5; u.strafe = this.rng.chance(0.5) ? 1 : -1; }
+      if (u.role === 'melee' || u.boss) {
+        const stop = u.r + t.r + 6; if (this.t < 1.8 && !u.mem.charged && !u.boss) sp *= 1.4;
+        if (d > stop) {
+          // Come in from an open side instead of queueing behind friends.
+          const off = u.boss ? 0 : (((u.id * 2.399) % 2.4) - 1.2) * clamp((d - stop - 30) / 220, 0, 1), g = a + Math.PI + off, ax = t.x + Math.cos(g) * stop, ay = t.y + Math.sin(g) * stop, q = Math.hypot(ax - u.x, ay - u.y) || 1; wx = (ax - u.x) / q; wy = (ay - u.y) / q;
+          if (ready && beh !== 'cautious' && d > (D!.mode === 'leap' ? 150 : 110) && d < D!.d + 190 && (D!.n === 1 || u.dash > 1 || d > 220) && this.dashMove(u, t.x - Math.cos(a) * stop, t.y - Math.sin(a) * stop)) return;
+          if (!hero && !u.boss && !u.act && !s.root && this.t > 0.9 && d > 75 && d < 210 && (u.ai.lunge ?? 0) < this.t && u.mass < 2) { const light = u.mass < 1; u.ai.lunge = this.t + (light ? 2.1 : 3.4) * (0.8 + this.rng.next() * 0.6); if (light) this.leapTo(u, ax, ay, 26 + d * 0.16, 0.16 + d / 1100, () => { u.atkCd = Math.min(u.atkCd, 0.05); }); else this.dashTo(u, ax, ay, 760); return; }
+        } else { const k = u.strafe * (u.boss ? 0.12 : u.mass > 1.9 ? 0.2 : 0.42); wx = -Math.sin(a) * k; wy = Math.cos(a) * k; }
+        if (hero && beh === 'cautious') sp *= 0.8;
+      } else {
+        const want = rng * (beh === 'cautious' ? 0.95 : 0.8), near = this.nearest(this.foes(u), u), nd = near ? dist(near, u) : 999, kite = hero ? (beh === 'cautious' ? 210 : 150) : (u.ai.kite ?? 90) * 1.15, spare = ready && u.dash > 1;
+        if (nd < kite && near) {
+          const k = angTo(near, u); wx = Math.cos(k) - Math.sin(k) * u.strafe * 0.7; wy = Math.sin(k) + Math.cos(k) * u.strafe * 0.7; if (hero) sp *= 0.92;
+          if (hero && nd < 96 && ready) { const p = this.safeSpot(u, Math.min(D!.d, 260)); if (this.dashMove(u, p.x, p.y)) return; }
+          if (!hero && nd < 90 && !u.act && !s.root && (u.ai.hop ?? 0) < this.t && u.s.ms) { u.ai.hop = this.t + 4 + this.rng.next() * 2; this.dashTo(u, u.x + (Math.cos(k) - Math.sin(k) * u.strafe * 0.8) * 95, u.y + (Math.sin(k) + Math.cos(k) * u.strafe * 0.8) * 95, 720); return; }
+        } else if (d > want) { wx = Math.cos(a) - Math.sin(a) * u.strafe * 0.25; wy = Math.sin(a) + Math.cos(a) * u.strafe * 0.25; if (spare && d > want + 70 && D!.mode !== 'blink' && this.dashMove(u, u.x + wx * D!.d, u.y + wy * D!.d)) return; }
+        else {
+          const k = u.strafe * (u.cls === 'harrier' ? 0.95 : hero ? 0.6 : 0.5); wx = -Math.sin(a) * k; wy = Math.cos(a) * k; if (d < want * 0.7) { wx -= Math.cos(a) * 0.6; wy -= Math.sin(a) * 0.6; }
+          // Harriers never stop: skip around to the target's back. Conduits re-angle now and then.
+          if (spare && (u.cls === 'harrier' || u.cls === 'conduit') && (u.mem.skip ?? 0) < this.t) { u.mem.skip = this.t + (u.cls === 'harrier' ? 0.55 : 2.2) + this.rng.next() * 0.7; const g = angTo(t, u) + u.strafe * (u.cls === 'harrier' ? 0.75 : 0.6), R = clamp(d, 120, want); if (this.dashMove(u, t.x + Math.cos(g) * R, t.y + Math.sin(g) * R)) return; }
+        }
+        if (u.cls === 'sustainer' && spare) { const h = this.hurtMost(this.allies(u, false)); if (h && h.hp < h.s.hp * 0.5 && dist(h, u) > 230 && this.dashMove(u, h.x - 70, h.y)) return; }
       }
       if (hero && beh === 'cautious' && u.hp < u.s.hp * 0.35 && u.role !== 'melee') { wx -= 0.8; }
-      if (hero) { const gap = beh === 'spread' ? 150 : 62; for (const o of this.units) if (o !== u && o.alive && o.team === 0) { const q = dist(o, u); if (q < gap && q > 0.1) { const k = (1 - q / gap) * 0.9; wx += (u.x - o.x) / q * k; wy += (u.y - o.y) / q * k; } } }
+      if (hero) { const gap = beh === 'spread' ? 190 : 92; for (const o of this.units) if (o !== u && o.alive && o.team === 0) { const q = dist(o, u); if (q < gap && q > 0.1) { const k = (1 - q / gap) * 0.9; wx += (u.x - o.x) / q * k; wy += (u.y - o.y) / q * k; } } }
     }
-    for (const p of this.props) if (p.alive) { const dx = u.x - p.x, dy = u.y - p.y, d = Math.hypot(dx, dy), R = p.r + u.r + 26; if (d < R && d > 0.1) { const k = (1 - d / R) * 2.2, sd = wx * -dy + wy * dx >= 0 ? 1 : -1; wx += dx / d * k * 0.5 - dy / d * k * sd; wy += dy / d * k * 0.5 + dx / d * k * sd; } }
-    const e = 60; if (u.x < -W + e) wx += 0.9; if (u.x > W - e) wx -= 0.9; if (u.y < -H + e) wy += 0.9; if (u.y > H - e) wy -= 0.9;
-    const m = Math.hypot(wx, wy); if (m > 1) { wx /= m; wy /= m; } const acc = u.mass > 1.6 ? 0.07 : 0.13; u.vx += (wx * sp - u.vx) * acc; u.vy += (wy * sp - u.vy) * acc;
-    if (!u.act) { const f = t ? angTo(u, t) : Math.atan2(u.vy, u.vx); u.face = this.turn(u.face, f, u.boss ? 0.05 : 0.14); }
+    for (const p of this.props) if (p.alive) { const dx = u.x - p.x, dy = u.y - p.y, d = Math.hypot(dx, dy), R = p.r + u.r + 42; if (d < R && d > 0.1) { const k = (1 - d / R) * 2.4, sd = wx * -dy + wy * dx >= 0 ? 1 : -1; wx += dx / d * k * 0.5 - dy / d * k * sd; wy += dy / d * k * 0.5 + dx / d * k * sd; } }
+    const e = 80; if (u.x < -W + e) wx += 0.9; if (u.x > W - e) wx -= 0.9; if (u.y < -H + e) wy += 0.9; if (u.y > H - e) wy -= 0.9;
+    const m = Math.hypot(wx, wy); if (m > 1) { wx /= m; wy /= m; } const acc = u.boss ? 0.07 : u.mass > 1.6 ? 0.1 : 0.16; u.vx += (wx * sp - u.vx) * acc; u.vy += (wy * sp - u.vy) * acc;
+    if (!u.act) { const f = t ? angTo(u, t) : Math.atan2(u.vy, u.vx); u.face = this.turn(u.face, f, u.boss ? 0.06 : 0.2); }
   }
   move(u: Unit) {
     if (u.leap) { const l = u.leap; l.t += DT; const k = Math.min(1, l.t / l.T); u.x = l.x0 + (l.x1 - l.x0) * k; u.y = l.y0 + (l.y1 - l.y0) * k; u.z = Math.sin(k * Math.PI) * l.h; u.vx = (l.x1 - l.x0) / l.T; u.vy = (l.y1 - l.y0) / l.T; if (k >= 1) { u.leap = undefined; u.z = 0; l.land(); } return; }

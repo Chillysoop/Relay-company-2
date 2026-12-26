@@ -32,7 +32,7 @@ export interface Unit {
   r: number; mass: number; face: number; s: Stats; hp: number; shield: number; shieldT: number;
   range: number; el: Elem; coef: number; atkCd: number; wind: number; windT: number; act: '' | 'attack' | 'cast' | 'special'; actAb?: AbilityInst; actT?: Unit | null; actFn?: () => void; recover: number;
   target: Unit | null; retarget: number; st: Partial<Record<StatusId, Status>>; abilities: AbilityInst[]; ult?: AbilityInst; od: number; gcd: number;
-  dash: number; dashCd: number; dashT: number; dvx: number; dvy: number; dashEnd?: () => void; dashTouch?: (t: Unit) => void; touched?: Set<number>;
+  dash: number; dashCd: number; dm?: string; dashT: number; dvx: number; dvy: number; dashEnd?: () => void; dashTouch?: (t: Unit) => void; touched?: Set<number>;
   leap?: { x0: number; y0: number; x1: number; y1: number; t: number; T: number; h: number; land: () => void };
   strafe: number; strafeT: number; goal?: { x: number; y: number; t: number }; priority?: Priority; home: { x: number; y: number };
   alive: boolean; boss: boolean; elite: boolean; affixes: string[]; poise: number; poiseMax: number; ai: Record<string, number>; immuneKb: boolean; born: number; summoned?: boolean;
@@ -51,5 +51,5 @@ export type Ev =
   | { k: 'arc'; x0: number; y0: number; x1: number; y1: number; el: Elem | 'heal'; w: number; z0?: number; z1?: number; beam?: boolean; t?: number }
   | { k: 'cone'; x: number; y: number; ang: number; half: number; r: number; el: Elem } | { k: 'line'; x: number; y: number; ang: number; len: number; w: number; el: Elem }
   | { k: 'death'; id: number; kx: number; ky: number; el: Elem } | { k: 'down'; id: number } | { k: 'spawn'; id: number } | { k: 'blink'; id: number; x0: number; y0: number; x1: number; y1: number }
-  | { k: 'dash'; id: number } | { k: 'cast'; id: number; ab: string; ult: boolean; el: DiscId } | { k: 'swing'; id: number; heavy: boolean } | { k: 'slam'; x: number; y: number; pow: number } | { k: 'word'; x: number; y: number; text: string; color: string; big?: boolean }
+  | { k: 'dash'; id: number; mode: string } | { k: 'cast'; id: number; ab: string; ult: boolean; el: DiscId } | { k: 'swing'; id: number; heavy: boolean; n: number } | { k: 'slam'; x: number; y: number; pow: number } | { k: 'word'; x: number; y: number; text: string; color: string; big?: boolean }
   | { k: 'react'; x: number; y: number; name: string; el: Elem; r: number } | { k: 'barrel'; x: number; y: number; id: number } | { k: 'break'; id: number } | { k: 'phase'; id: number; name: string } | { k: 'wave'; n: number; of: number } | { k: 'fade'; id: number } | { k: 'end'; win: boolean };

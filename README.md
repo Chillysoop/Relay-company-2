@@ -21,6 +21,19 @@ Needs Git, Node 20 or newer and a browser with WebGL 2.
 
 **Controls:** drag heroes before a fight to place them. Click or tap anyone to inspect them. `Space` deploys and pauses, `S` changes speed, `Esc` backs out, the mouse wheel zooms. Target, Behavior and Formation can be changed at any time, including mid-fight.
 
+## The ship and the route
+
+Between fights you live aboard. The rooms, planet surfaces, bazaars and space contacts are the original game's own paintings, drawn as live scenes: lamps flicker, dust drifts, space moves behind the glass, and your crew stands in the room.
+
+- **Star chart:** the whole route is visible from the start. Pick lanes between worlds; a lane with a signal on it holds an encounter.
+- **Planet surface:** every stop sits on the painted ground. You walk forward along the roads to the boss.
+- **Rooms:** control room, crew deck, medbay, relic gallery, Combobulator, salvage pads, crew quarters and the cockpit.
+- **P-07** comments on all of it, using his original script.
+
+Every class has its own dash with its own charges, shown as pips on its card in a fight.
+
+To bring paintings in again after they change in the original repo: `python3 tools/import_art.py <original repo>/defold/assets`. Everything is placed in a shared 1366 x 768 space (`src/data/ship.ts`).
+
 ## What carried over
 
 | From the original | Here |

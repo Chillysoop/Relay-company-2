@@ -39,7 +39,7 @@ cls('conduit', 'Power Routing', [['Relay', 'Conduit casts power the 2 nearest al
 cls('harrier', 'Hit and Run', [['Slipstream', 'After a dash, dodge the next hit and deal 25% more for 2s.'], ['Passing Strike', 'After a dash, your next 3 attacks fire twice.'], ['Running Battle', 'Kills reset your dash and grant 25% haste.']], (b, m, T) => {
   b.on('dash', u => { if (is(m, u)) { u.mem.dodge = 1; u.mem.dodgeT = 2.5; b.add(u, 'empower', 2, 0.25, u); if (T > 1) u.mem.twin = 3; } });
   if (T > 1) b.on('hit', h => { if (is(m, h.src) && h.c.kind === 'normal' && h.src.mem.twin > 0) { h.src.mem.twin--; b.normal(h.src, h.dst, 0.6, PROC); } });
-  if (T > 2) b.on('kill', h => { if (is(m, h.src)) { h.src.dashCd = 0; b.add(h.src, 'haste', 3, 0.25, h.src); } });
+  if (T > 2) b.on('kill', h => { if (is(m, h.src)) { b.refund(h.src); b.add(h.src, 'haste', 3, 0.25, h.src); } });
 });
 cls('sustainer', 'Field Medicine', [['Overflow Plating', 'Half of all overheal becomes barrier.'], ['Stim Line', 'Repaired allies deal 15% more for 3s.'], ['Shared Reserve', 'Every repair mends a second ally for 40%.']], (b, m, T) => b.on('heal', (s, d, got, over) => { if (!is(m, s)) return; if (over > 2) b.giveShield(s, d, over * 0.5, 5, PROC, true); if (T > 1 && got > 1) b.add(d, 'empower', 3, 0.15, s); if (T > 2 && got > 3) { const o = b.hurtMost(b.allies(s).filter(q => q !== d)); if (o) { b.arc(d, o, 'heal', 2); b.heal(s, o, got * 0.4, PROC, true); } } }));
 

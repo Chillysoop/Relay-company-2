@@ -26,18 +26,20 @@ const X: Cast = { ...NORMAL, kind: 'ability' };
 /** Shared growth curve: every enemy of the same threat level uses it, wherever it appears. */
 export const hpScale = (l: number) => 1.12 + 0.165 * l + 0.0165 * l * l; export const dmgScale = (l: number) => 1.02 + 0.095 * l + 0.0032 * l * l;
 
+/** The four dials for fight length and danger. */
+export const FOE = { hp: 1.8, dmg: 0.64, bossHp: 1.5, bossDmg: 0.86 };
 export function blank(b: Battle, team: 0 | 1, x: number, y: number): Unit {
   return { id: b.nid++, team, name: '', key: '', role: 'melee', x, y, z: 0, vx: 0, vy: 0, vz: 0, kx: 0, ky: 0, kSrc: 0, kDmg: 0, kStun: 0, kHits: 0, r: 17, mass: 1, face: team ? Math.PI : 0, s: baseStats(), hp: 100, shield: 0, shieldT: 0, range: 40, el: 'phys', coef: 0.5, atkCd: 0.3 + b.rng.next() * 0.5, wind: 0, windT: 0, act: '', recover: 0, target: null, retarget: 0, st: {}, abilities: [], od: 0, gcd: 0.4 + b.rng.next() * 0.5, dash: 0, dashCd: 1 + b.rng.next() * 2, dashT: 0, dvx: 0, dvy: 0, strafe: b.rng.chance(0.5) ? 1 : -1, strafeT: 1, home: { x, y }, alive: true, boss: false, elite: false, affixes: [], poise: 0, poiseMax: 0, ai: {}, immuneKb: false, born: b.t, scale: 1, mem: {}, stats: { dealt: 0, taken: 0, healed: 0, shielded: 0, kills: 0 }, react: 0, phase: 0, noDodge: new Set(), critFlat: 0 };
 }
 export function spawnEnemy(b: Battle, p: Planet, d: EnemyDef, level: number, x: number, y: number, o: { elite?: boolean; affix?: string[]; hpMul?: number; summoned?: boolean; dmg?: number; from?: Planet } = {}): Unit {
   const a = ARCH[d.arch], u = blank(b, 1, x, y), src = o.from ?? p; const el = o.elite ? 1 : 0;
   Object.assign(u, { name: d.name, key: d.key, arch: d.arch, role: a.role, r: a.r * (el ? 1.3 : 1) * Math.sqrt(d.scale), mass: a.mass * (el ? 1.7 : 1), range: a.range, coef: a.dmg / 20, el: a.role !== 'melee' || d.arch === 'bomber' ? src.el : b.rng.chance(0.4) ? src.el : 'phys', scale: d.scale * (el ? 1.35 : 1), elite: !!el, rig: d.rig, summoned: o.summoned, affixes: o.affix ?? [] });
-  u.s.hp = Math.round(a.hp * hpScale(level) * (el ? 3.1 : 1) * (o.hpMul ?? 1)); u.hp = u.s.hp; u.s.power = 20 * dmgScale(level) * (el ? 1.2 : 1) * (o.dmg ?? 1); u.s.armor = (a.armor ?? 0) + level * 0.35; u.s.ms = a.ms * (el ? 0.95 : 1); u.s.as = a.as; u.s.crit = 0; u.s.evasion = 0; u.ai = { back: a.back ? 1 : 0, kite: a.kite ?? 90, cd: 1.6 + b.rng.next() * 2.2, level }; if (el) u.poiseMax = 95; if (d.arch === 'bulwark' || u.affixes.includes('shielded')) u.mem.front = 1; if (d.arch === 'turret') u.immuneKb = true;
+  u.s.hp = Math.round(a.hp * FOE.hp * hpScale(level) * (el ? 3.1 : 1) * (o.hpMul ?? 1)); u.hp = u.s.hp; u.s.power = 20 * FOE.dmg * dmgScale(level) * (el ? 1.2 : 1) * (o.dmg ?? 1); u.s.armor = (a.armor ?? 0) + level * 0.35; u.s.ms = a.ms * (el ? 0.95 : 1); u.s.as = a.as; u.s.crit = 0; u.s.evasion = 0; u.ai = { back: a.back ? 1 : 0, kite: a.kite ?? 90, cd: 1.6 + b.rng.next() * 2.2, level }; if (el) u.poiseMax = 95; if (d.arch === 'bulwark' || u.affixes.includes('shielded')) u.mem.front = 1; if (d.arch === 'turret') u.immuneKb = true;
   b.units.push(u); b.ev.push({ k: 'spawn', id: u.id }); for (const f of b.hooks.spawn) f(u); return u;
 }
 export function spawnBoss(b: Battle, p: Planet, level: number, asc = 0): Unit {
   const d = p.boss, u = blank(b, 1, 330, 0); Object.assign(u, { name: d.name, key: d.key, role: 'boss', boss: true, r: d.r, mass: 14, range: d.range, coef: 13 / 20, el: d.el, scale: d.scale, rig: d.rig });
-  u.s.hp = Math.round(d.hp * hpScale(level) * 1.22); u.hp = u.s.hp; u.s.power = 20 * dmgScale(level) * (0.76 + Math.min(0.12, level * 0.008)); u.s.armor = 6 + level * 0.4; u.s.ms = d.ms; u.s.as = 0.62; u.s.crit = 0; u.s.evasion = 0; u.poiseMax = 170 + level * 9; u.ai = { cd: 2.4, i: 0, level, kite: 0, asc, back: 0 }; b.units.push(u); b.ev.push({ k: 'spawn', id: u.id }); for (const f of b.hooks.spawn) f(u); return u;
+  u.s.hp = Math.round(d.hp * FOE.bossHp * hpScale(level) * 1.22); u.hp = u.s.hp; u.s.power = 20 * FOE.bossDmg * dmgScale(level) * (0.76 + Math.min(0.12, level * 0.008)); u.s.armor = 6 + level * 0.4; u.s.ms = d.ms; u.s.as = 0.62; u.s.crit = 0; u.s.evasion = 0; u.poiseMax = 170 + level * 9; u.ai = { cd: 2.4, i: 0, level, kite: 0, asc, back: 0 }; b.units.push(u); b.ev.push({ k: 'spawn', id: u.id }); for (const f of b.hooks.spawn) f(u); return u;
 }
 
 /** Announce, wait, then strike. Everything enemies do beyond a basic attack goes through here. */

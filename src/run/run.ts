@@ -3,18 +3,21 @@ import { CLASSES, HEROES, HERO_IDS } from '../data/heroes';
 import { ITEMS, ITEM_IDS, RARITY, SLOTS, type ItemInst, type Rarity, type Slot } from '../data/items';
 import { PLANETS, PLANET_IDS } from '../data/planets';
 import { RELIC_IDS } from '../data/relics';
+import { CONTACT_IDS, CONTACTS, LANDS, type ContactOption } from '../data/ship';
 import type { Battle } from '../sim/battle';
 import { Rng } from '../sim/rng';
 import type { Behavior, Priority, Stats } from '../sim/types';
 import { EVENTS } from './events';
 import { heroStats, makeEncounter, type Encounter, type HeroState, type NodeKind } from './setup';
 
-export interface MapNode { id: number; col: number; row: number; kind: NodeKind; next: number[]; enc?: Encounter; done?: boolean; event?: string }
+export interface MapNode { id: number; col: number; row: number; kind: NodeKind; next: number[]; enc?: Encounter; done?: boolean; event?: string; x: number; y: number }
+/** One world on the star chart. A lane can hold a contact, met on the way. */
+export interface World { id: number; planet: string; col: number; x: number; y: number; next: number[]; contact: Record<number, string>; done?: boolean }
 export interface Upgrade { t: 'learn' | 'mod' | 'stat'; ability?: string; mod?: string; stat?: Partial<Stats>; name: string; rar: number }
-export type Step = { t: 'items'; choices: string[]; ranks: number[]; elite: number } | { t: 'relic'; choices: string[] } | { t: 'upgrade'; hero: string; choices: Upgrade[] } | { t: 'recruit'; choices: { id: string; lvl: number; ab: string[] }[] } | { t: 'bazaar'; items: { id: string; rank: number; cost: number; sold?: boolean }[]; relic?: { id: string; cost: number; sold?: boolean }; hire?: { id: string; lvl: number; ab: string[]; cost: number; sold?: boolean }; rolls: number } | { t: 'medbay' } | { t: 'event'; id: string; result?: string } | { t: 'planet' };
+export type Step = { t: 'items'; choices: string[]; ranks: number[]; elite: number } | { t: 'relic'; choices: string[] } | { t: 'upgrade'; hero: string; choices: Upgrade[] } | { t: 'recruit'; choices: { id: string; lvl: number; ab: string[] }[] } | { t: 'bazaar'; items: { id: string; rank: number; cost: number; sold?: boolean }[]; relic?: { id: string; cost: number; sold?: boolean }; hire?: { id: string; lvl: number; ab: string[]; cost: number; sold?: boolean }; rolls: number } | { t: 'medbay' } | { t: 'event'; id: string; result?: string } | { t: 'planet' } | { t: 'contact'; id: string; step: number; scene?: string; end?: string; gain?: string };
 export interface Run {
   v: 1; seed: number; rs: number; asc: number; act: number; acts: number; planet: string | null; offers: string[]; seen: string[]; nodes: MapNode[]; at: number; level: number; marks: number; heroes: HeroState[]; deployed: string[]; best: number; bag: ItemInst[]; relics: string[]; uid: number;
-  behavior: Behavior; priority: Priority; formation: number; queue: Step[]; retries: number; overcharge: boolean; phase: 'sector' | 'map' | 'prep' | 'won' | 'lost'; rerolls: number; time: number; stats: { kills: number; dmg: number; biggest: number; fights: number; elites: number; bosses: number }; perks: Record<string, number>; pool: string[]; log: string[]; snapshot?: string; reached?: string;
+  behavior: Behavior; priority: Priority; formation: number; queue: Step[]; retries: number; overcharge: boolean; phase: 'sector' | 'map' | 'prep' | 'won' | 'lost'; rerolls: number; time: number; stats: { kills: number; dmg: number; biggest: number; fights: number; elites: number; bosses: number }; perks: Record<string, number>; pool: string[]; log: string[]; snapshot?: string; reached?: string; chart?: World[]; sys?: number;
 }
 export const FORMATIONS = [
   { name: 'Staggered', pts: [[-300, -70], [-300, 80], [-420, -130], [-430, 140]] }, { name: 'Spearhead', pts: [[-250, 0], [-350, 90], [-430, 0], [-350, -90]] }, { name: 'Upper flank', pts: [[-280, -230], [-330, -140], [-430, -240], [-450, -150]] }, { name: 'Spread', pts: [[-290, -180], [-290, 180], [-400, -40], [-420, 260]] }, { name: 'Lower flank', pts: [[-280, 230], [-330, 140], [-430, 240], [-450, 150]] },
@@ -28,20 +31,45 @@ export const distinct = (r: Run) => new Set([...r.bag, ...r.heroes.flatMap(h => 
 export function newHero(g: Rng, id: string, lvl = 1, abilities?: string[]): HeroState { const c = HEROES[id].cls; const ab = abilities ?? g.sample(CLASS_ABILITIES[c], 2); return { id, lvl, xp: 0, hp: 1, od: 30, down: false, gear: {}, abilities: ab.map(a => ({ id: a, mods: [] })), ultMods: [], bonus: {}, pos: { x: CLASSES[c].melee ? -280 : -400, y: 0 }, pending: Math.max(0, lvl - 1) }; }
 export function newRun(seed: number, asc: number, starters: { id: string; ab: string[] }[], pool: string[], perks: Record<string, number>, relic?: string): Run {
   const g = new Rng(seed); const r: Run = { v: 1, seed, rs: 0, asc, act: 0, acts: 4, planet: null, offers: [], seen: [], nodes: [], at: -1, level: 0, marks: 60 + 30 * (perks.stash ?? 0), heroes: starters.map(s => newHero(g, s.id, 1 + (perks.training ?? 0), s.ab)), deployed: starters.map(s => s.id), best: starters.length, bag: [], relics: relic ? [relic] : [], uid: 1, behavior: 'aggressive', priority: 'nearest', formation: 0, queue: [], retries: 1 + (perks.beacon ?? 0), overcharge: false, phase: 'sector', rerolls: 0, time: 0, stats: { kills: 0, dmg: 0, biggest: 0, fights: 0, elites: 0, bosses: 0 }, perks, pool, log: [] };
-  r.rs = g.s; if (perks.toolbelt) for (let i = 0; i < perks.toolbelt; i++) give(r, rollItem(r, 1, i ? 'rare' : 'uncommon')); applyFormation(r, 0); offerPlanets(r); queueUpgrades(r); return r;
+  r.rs = g.s; if (perks.toolbelt) for (let i = 0; i < perks.toolbelt; i++) give(r, rollItem(r, 1, i ? 'rare' : 'uncommon')); applyFormation(r, 0); r.chart = buildChart(r); r.sys = -1; offerPlanets(r); queueUpgrades(r); return r;
 }
-export function offerPlanets(r: Run) { r.phase = 'sector'; if (r.act >= r.acts - 1) { r.offers = ['worldfall']; return; } r.offers = rng(r, g => g.sample(PLANET_IDS.filter(p => !r.seen.includes(p)), r.act === 0 ? 2 : 3)); }
-export function choosePlanet(r: Run, id: string) { r.planet = id; r.seen.push(id); r.nodes = buildMap(r, id); r.at = -1; r.phase = 'map'; }
+/** The whole route, drawn once: two worlds, then three, then three, then Worldfall. */
+export function buildChart(r: Run): World[] {
+  return rng(r, g => {
+    const fresh = g.shuffle(PLANET_IDS.filter(p => !r.seen.includes(p))), size = [2, 3, 3, 1], X = [336, 590, 846, 1120], Y: Record<number, number[]> = { 1: [286], 2: [222, 374], 3: [180, 292, 404] }, out: World[] = []; let id = 0; const lanes = g.shuffle([...CONTACT_IDS]);
+    const cols = size.map((n, c) => Array.from({ length: c < r.act ? 1 : n }, (_, i) => { const m = c < r.act ? 1 : n; const w: World = { id: id++, planet: c < r.act ? r.seen[c] ?? fresh.pop()! : c === 3 ? 'worldfall' : fresh.pop()!, col: c, x: X[c] + (c < 3 ? g.int(-34, 34) : 0), y: Y[m][i] + (c < 3 ? g.int(-7, 7) : 0), next: [], contact: {}, done: c < r.act }; out.push(w); return w; }));
+    const link = (a: World | null, b: World) => { if (a && !a.next.includes(b.id)) a.next.push(b.id); };
+    for (let c = 0; c < 3; c++) { const A = cols[c], B = cols[c + 1]; A.forEach((a, i) => { if (B.length === 1) return link(a, B[0]); const k = A.length === 1 ? 1 : Math.round(i / (A.length - 1) * (B.length - 1)); link(a, B[k]); if (A.length < 3) link(a, B[k === 0 ? 1 : k === B.length - 1 ? k - 1 : g.pick([0, 2])]); else if (g.chance(0.75)) link(a, B[Math.max(0, Math.min(B.length - 1, k + (k === 0 ? 1 : k === B.length - 1 ? -1 : g.pick([-1, 1]))))]); }); B.forEach((q, i) => { if (!A.some(a => a.next.includes(q.id))) link(A[Math.min(A.length - 1, Math.round(i / Math.max(1, B.length - 1) * (A.length - 1)))], q); }); }
+    for (const w of out) for (const n of w.next) if (g.chance(0.55) && lanes.length) w.contact[n] = lanes.pop()!; return out;
+  });
+}
+export const world = (r: Run) => r.chart?.find(w => w.id === r.sys);
+export const lanesFrom = (r: Run): World[] => { const c = r.chart ?? []; const w = world(r); return w ? w.next.map(i => c.find(q => q.id === i)!) : c.filter(q => q.col === 0); };
+/** Runs saved before the star chart existed get one that agrees with where they have been. */
+export function ensureChart(r: Run) { if (r.chart) return; r.chart = buildChart(r); const at = r.chart.filter(w => w.done).pop(); r.sys = at ? at.id : -1; if (r.phase !== 'sector' && r.planet) { const l = r.chart.filter(w => w.col === r.act); if (l[0]) { l[0].planet = r.planet; r.sys = l[0].id; } } for (const n of r.nodes) if (n.x === undefined) place(r.planet ?? 'coast', r.nodes, new Rng(r.seed)); if (r.phase === 'sector') r.offers = lanesFrom(r).map(w => w.planet); }
+export function offerPlanets(r: Run) { r.phase = 'sector'; r.offers = lanesFrom(r).map(w => w.planet); }
+export function choosePlanet(r: Run, id: string) { const w = lanesFrom(r).find(q => q.planet === id), from = world(r), hail = w && from?.contact[w.id]; if (w) r.sys = w.id; r.planet = id; r.seen.push(id); r.nodes = buildMap(r, id); r.at = -1; r.phase = 'map'; if (hail) r.queue.push({ t: 'contact', id: hail, step: 0 }); }
+/** Pay for and carry out one contact choice. Returns what the crew got, in words. */
+export function answer(r: Run, s: Extract<Step, { t: 'contact' }>, o: ContactOption): void {
+  r.marks -= o.cost ?? 0; const got: string[] = []; if (o.marks) { r.marks += o.marks; got.push(`+${o.marks} Marks`); } const f = o.fx, up = r.heroes.filter(h => !h.down);
+  if (f?.heal) { for (const h of up) h.hp = 1; got.push('Crew fully repaired'); } if (f?.hp) { for (const h of r.heroes) h.bonus.hp = (h.bonus.hp ?? 0) + f.hp; got.push(`Everyone gains ${f.hp} max HP`); } if (f?.od) { for (const h of up) h.od = 90; got.push('Everyone starts the next fight near full Overdrive'); } if (f?.xp) { for (const h of crew(r)) grantXp(r, h, f.xp); got.push(`Deployed heroes gain ${f.xp} experience`); }
+  if (f?.item) { const it = give(r, rollItem(r, 0, f.item)); if (!mates(r, it)) autoEquip(r, it); got.push(`${ITEMS[it.id].name} aboard`); } if (f?.recruit) { r.queue.push(recruitStep(r)); got.push('Someone wants to join'); }
+  if (f?.risk) { if (rng(r, g => g.chance(f.p ?? 0.5))) { r.queue.push(relicDraft(r)); got.push('A relic, still warm'); } else { for (const h of crew(r)) h.hp = Math.max(0.15, h.hp - 0.2); got.push('It bites. The crew loses 20% HP'); } }
+  s.scene = o.scene; s.gain = got.join('. '); if (o.finish) s.end = CONTACTS[s.id].endings[o.finish] ?? CONTACTS[s.id].endings.gear; else if (o.next) s.step = o.next - 1; if (f?.xp) queueUpgradesAfter(r, s);
+}
+const queueUpgradesAfter = (r: Run, s: Step) => { const rest = r.queue.filter(q => q !== s); r.queue = rest; queueUpgrades(r); r.queue.unshift(s); };
+/** Pin every stop to a clear patch of the painted ground. */
+function place(planet: string, nodes: MapNode[], g: Rng) { const L = LANDS[planet] ?? LANDS.coast; for (const n of nodes) { if (n.kind === 'boss') { n.x = L.boss.x; n.y = L.boss.y; continue; } const c = nodes.filter(q => q.col === n.col).length, y = c === 1 ? 372 : c === 2 ? [286, 470][n.row] : [226, 372, 518][n.row]; n.x = L.cols[n.col] + g.int(-24, 24) + (n.row === 1 && c === 3 ? 20 : 0); n.y = y + g.int(-20, 20); } }
 
 function buildMap(r: Run, planet: string): MapNode[] {
   return rng(r, g => {
     const cols = 5, out: MapNode[] = []; let id = 0; const col: MapNode[][] = [];
     for (let c = 0; c < cols; c++) {
       const n = c === cols - 1 ? 1 : c === 0 ? 2 : g.int(2, 3); const kinds: NodeKind[] = []; if (c === cols - 1) kinds.push('boss'); else if (c === 0) kinds.push('fight', r.act ? g.pick(['fight', 'elite'] as NodeKind[]) : 'fight'); else if (c === 1) kinds.push(...g.shuffle(['fight', g.pick(['event', 'cache'] as NodeKind[]), 'elite'] as NodeKind[]).slice(0, n)); else if (c === 2) kinds.push(...g.shuffle(['bazaar', 'fight', g.pick(['event', 'recruit'] as NodeKind[])] as NodeKind[])); else kinds.push(...g.shuffle(['elite', 'fight', 'medbay'] as NodeKind[]).slice(0, Math.max(2, n)));
-      col.push(kinds.map((kind, row) => ({ id: id++, col: c, row, kind, next: [] }))); out.push(...col[c]);
+      col.push(kinds.map((kind, row) => ({ id: id++, col: c, row, kind, next: [], x: 0, y: 0 }))); out.push(...col[c]);
     }
     for (let c = 0; c < cols - 1; c++) { const A = col[c], B = col[c + 1]; A.forEach((a, i) => { const t = A.length === 1 ? 0.5 : i / (A.length - 1), k = Math.round(t * (B.length - 1)); a.next.push(B[k].id); if (B.length > 1) { const j = k + (k === 0 ? 1 : k === B.length - 1 ? -1 : g.chance(0.5) ? 1 : -1); if (g.chance(0.6)) a.next.push(B[j].id); } }); B.forEach((q, i) => { if (!A.some(a => a.next.includes(q.id))) A[Math.min(A.length - 1, Math.round(i / Math.max(1, B.length - 1) * (A.length - 1)))].next.push(q.id); }); }
-    const used = new Set(r.log); for (const n of out) { if (n.kind === 'fight' || n.kind === 'elite' || n.kind === 'boss') n.enc = makeEncounter(g, planet, r.act * 5 + n.col, n.kind, r.asc, Math.max(r.best, r.act ? 4 : 2)); if (n.kind === 'event') { const l = Object.keys(EVENTS).filter(e => !used.has(e)); n.event = g.pick(l.length ? l : Object.keys(EVENTS)); used.add(n.event); } } return out;
+    const used = new Set(r.log); for (const n of out) { if (n.kind === 'fight' || n.kind === 'elite' || n.kind === 'boss') n.enc = makeEncounter(g, planet, r.act * 5 + n.col, n.kind, r.asc, Math.max(r.best, r.act ? 4 : 2)); if (n.kind === 'event') { const l = Object.keys(EVENTS).filter(e => !used.has(e)); n.event = g.pick(l.length ? l : Object.keys(EVENTS)); used.add(n.event); } } place(planet, out, g); return out;
   });
 }
 export const node = (r: Run) => r.nodes.find(n => n.id === r.at); export const reachable = (r: Run) => r.at < 0 ? r.nodes.filter(n => n.col === 0) : (node(r)?.done ? node(r)!.next.map(i => r.nodes.find(n => n.id === i)!) : []);
@@ -101,7 +129,7 @@ export function resolveBattle(r: Run, b: Battle): { win: boolean; marks: number 
   const kind = n.kind, oc = r.overcharge ? 1 : 0; let m = kind === 'boss' ? 85 + r.act * 15 : kind === 'elite' ? 42 + r.act * 7 : 24 + r.act * 5; if (kind !== 'fight' && has(r, 'bounty')) m *= 2; m = Math.round(m * (oc ? 1.5 : 1)) + b.marks; r.marks += m;
   const xp = kind === 'boss' ? 3 : kind === 'elite' ? 2 : 1; for (const h of r.heroes) grantXp(r, h, r.deployed.includes(h.id) || has(r, 'reservexp') ? xp : xp * 0.6);
   n.done = true; r.level = Math.max(r.level, r.act * 5 + n.col + 1); if (kind === 'elite') r.stats.elites++; r.phase = 'map';
-  if (kind === 'boss') { r.stats.bosses++; for (const h of r.heroes) { if (h.down) { h.down = false; h.hp = r.asc >= 9 ? 0.4 : 1; } else h.hp = 1; } if (r.act >= r.acts - 1) { r.phase = 'won'; r.queue = []; return { win: true, marks: m }; } r.queue.push({ t: 'relic', choices: (relicDraft(r) as { choices: string[] }).choices }, itemDraft(r, 2 + oc)); if (r.heroes.length < 4) r.queue.push(recruitStep(r)); r.act++; r.planet = null; offerPlanets(r); }
+  if (kind === 'boss') { r.stats.bosses++; for (const h of r.heroes) { if (h.down) { h.down = false; h.hp = r.asc >= 9 ? 0.4 : 1; } else h.hp = 1; } if (r.act >= r.acts - 1) { r.phase = 'won'; r.queue = []; return { win: true, marks: m }; } r.queue.push({ t: 'relic', choices: (relicDraft(r) as { choices: string[] }).choices }, itemDraft(r, 2 + oc)); if (r.heroes.length < 4) r.queue.push(recruitStep(r)); const w = world(r); if (w) w.done = true; r.act++; r.planet = null; offerPlanets(r); }
   else { r.queue.push(itemDraft(r, (kind === 'elite' ? 1 : 0) + oc)); if (kind === 'elite' && rng(r, g => g.chance(0.3))) r.queue.push(relicDraft(r)); if (r.heroes.length < 3 || (r.heroes.length < 4 && r.act === 0 && n.col >= 2)) r.queue.push(recruitStep(r)); }
   const down = r.deployed.filter(i => hero(r, i).down); for (const d of down) { const s = r.heroes.find(h => !h.down && !r.deployed.includes(h.id)); if (s) r.deployed[r.deployed.indexOf(d)] = s.id; } applyFormation(r, r.formation); queueUpgrades(r); return { win: true, marks: m };
 }

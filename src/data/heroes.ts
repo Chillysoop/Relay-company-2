@@ -11,6 +11,18 @@ export const CLASSES: Record<ClassId, ClassDef> = {
   harrier: C('harrier', 'Harrier', '#ff5478', 'Never where you left them. Dashes, ricochets, backstabs.', 'Light Rig: +12 speed, +5% critical chance', 105, 2, 236, 1.18, 0.46, 260, 'phys', 0.8, 16, { ms: 12, crit: 0.05 }),
   sustainer: C('sustainer', 'Sustainer', '#7dffb0', 'Repairs, seals and rescues. Never required.', 'Field Practice: +0.8 HP per second', 114, 3, 180, 0.77, 0.52, 260, 'phys', 1, 18, { regen: 0.8 }),
 };
+/** Every class moves its own way. n charges, each back after cd seconds; T is travel time and d the reach. */
+export interface DashDef { name: string; mode: 'leap' | 'skid' | 'shadow' | 'jets' | 'vent' | 'blink' | 'spark' | 'glide'; n: number; cd: number; T: number; d: number; gap: number; text: string }
+export const DASH: Record<ClassId, DashDef> = {
+  breaker: { name: 'Piston Leap', mode: 'leap', n: 1, cd: 5.5, T: 0.5, d: 420, gap: 0.6, text: 'Leaps onto a target and throws everyone around the landing.' },
+  anchor: { name: 'Brace Skid', mode: 'skid', n: 2, cd: 4, T: 0.26, d: 150, gap: 0.6, text: 'Skids shield-first and shoves whatever is in the way.' },
+  hunter: { name: 'Shadow Lunge', mode: 'shadow', n: 2, cd: 3.5, T: 0.2, d: 220, gap: 0.4, text: 'A long, low lunge to a clean firing lane.' },
+  harrier: { name: 'Jet Skip', mode: 'jets', n: 4, cd: 1.5, T: 0.11, d: 120, gap: 0.2, text: 'Short jet bursts, over and over, usually behind you.' },
+  sweeper: { name: 'Vent Slide', mode: 'vent', n: 2, cd: 4.5, T: 0.3, d: 170, gap: 0.5, text: 'Slides on a burst of hot exhaust.' },
+  controller: { name: 'Phase Blink', mode: 'blink', n: 1, cd: 6, T: 0.03, d: 420, gap: 0.5, text: 'Gone from one place, standing in another.' },
+  conduit: { name: 'Arc Step', mode: 'spark', n: 3, cd: 2.5, T: 0.12, d: 175, gap: 0.3, text: 'Travels as lightning.' },
+  sustainer: { name: 'Rescue Glide', mode: 'glide', n: 2, cd: 3.5, T: 0.27, d: 185, gap: 0.5, text: 'Glides to whoever needs help, or away from whoever does not.' },
+};
 export const CLASS_IDS = Object.keys(CLASSES) as ClassId[];
 export const GUILDS: Record<GuildId, { name: string; color: string; line: string }> = {
   death_divers: { name: 'Death Divers', color: '#7a8cff', line: 'They go down first and come up last.' }, iron_choir: { name: 'Iron Choir', color: '#d9b36a', line: 'Every strike lands on the beat.' },
